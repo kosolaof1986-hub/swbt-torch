@@ -336,7 +336,7 @@
 
       <div>
         <label class="block text-xs text-slate-300 mb-1">Firebase Realtime Database URL (ถ้ามี - สำหรับซิงค์ข้ามมือถือจริง)</label>
-        <input id="inputFirebaseUrl" type="url" placeholder="https://your-project-default-rtdb.asia-southeast1.firebasedatabase.app" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white" />
+        <input id="inputFirebaseUrl" type="url" value="https://swbt-torch-default-rtdb.asia-southeast1.firebasedatabase.app" placeholder="https://your-project-default-rtdb.asia-southeast1.firebasedatabase.app" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white" />
         <p class="text-[11px] text-slate-400 mt-1">หากเว้นว่าง ระบบจะใช้การซิงค์ภายในเบราว์เซอร์เดียวกัน (BroadcastChannel)</p>
       </div>
 
@@ -359,7 +359,7 @@
       title: 'พิธีเปิดงานกีฬาสี ปีการศึกษา 2569',
       subtitle: 'Theme: SDGs 17 Goals',
       publicUrl: '',
-      firebaseUrl: ''
+      firebaseUrl: 'https://swbt-torch-default-rtdb.asia-southeast1.firebasedatabase.app'
     };
 
     let soundEnabled = true;
@@ -759,6 +759,7 @@
       if (saved.target) state.target = saved.target;
       if (saved.publicUrl) state.publicUrl = saved.publicUrl;
       if (saved.firebaseUrl) state.firebaseUrl = saved.firebaseUrl;
+      else if (!state.firebaseUrl) state.firebaseUrl = 'https://swbt-torch-default-rtdb.asia-southeast1.firebasedatabase.app';
       if (saved.title && saved.title !== 'พิธีจุดคบเพลิงรวมพลังใจ') state.title = saved.title;
       if (saved.subtitle) state.subtitle = saved.subtitle;
     } catch (e) {}
