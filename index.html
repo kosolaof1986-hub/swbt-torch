@@ -815,6 +815,11 @@
         triggerRobotRun('single');
       }
 
+      if (state.firebaseUrl) {
+        fetch(`${state.firebaseUrl}/events.json`, { method: 'DELETE' }).catch(() => {});
+      }
+      seenEventKeys.clear();
+      initialEventsLoaded = true;
       updateStageUI();
       broadcastState();
     }
@@ -1058,25 +1063,40 @@
     }
 
     let seenEventKeys = new Set();
+    let initialEventsLoaded = false;
     function startFirebasePolling() {
       clearInterval(fbPollInterval);
+      seenEventKeys.clear();
+      initialEventsLoaded = false;
       if (!state.firebaseUrl || isMobileParam) return;
       document.getElementById('syncStatusText').textContent = 'ซิงค์ออนไลน์ผ่าน Firebase';
       fbPollInterval = setInterval(async () => {
         try {
           const res = await fetch(`${state.firebaseUrl}/events.json`);
+          if (!res.ok) {
+            document.getElementById('syncStatusText').textContent = 'เชื่อมต่อ Firebase ไม่สำเร็จ (ตรวจ URL/Rules)';
+            return;
+          }
           const data = await res.json();
+          document.getElementById('syncStatusText').textContent = 'ซิงค์ออนไลน์ผ่าน Firebase (พร้อมรับดวงไฟ)';
+          if (!initialEventsLoaded) {
+            if (data) {
+              Object.keys(data).forEach((k) => seenEventKeys.add(k));
+            }
+            initialEventsLoaded = true;
+            return;
+          }
           if (!data) return;
           Object.entries(data).forEach(([key, val]) => {
             if (!seenEventKeys.has(key)) {
               seenEventKeys.add(key);
-              if (seenEventKeys.size > 1) {
-                handleIncomingFire(val.sender || 'ผู้ร่วมงาน');
-              }
+              handleIncomingFire((val && val.sender) || 'ผู้ร่วมงาน');
             }
           });
-        } catch (e) {}
-      }, 1800);
+        } catch (e) {
+          document.getElementById('syncStatusText').textContent = 'ไม่สามารถเชื่อมต่อ Firebase ได้';
+        }
+      }, 1500);
     }
 
     const canvas = document.getElementById('torchCanvas');
