@@ -998,14 +998,25 @@
       box.innerHTML = '';
       const targetUrl = getMobileTargetUrl();
       document.getElementById('qrResolvedUrl').textContent = 'ปลายทาง: ' + targetUrl;
-      new QRCode(box, {
-        text: targetUrl,
-        width: 210,
-        height: 210,
-        colorDark: '#0f172a',
-        colorLight: '#ffffff',
-        correctLevel: QRCode.CorrectLevel.M
-      });
+      try {
+        if (typeof QRCode !== 'undefined') {
+          new QRCode(box, {
+            text: targetUrl,
+            width: 220,
+            height: 220,
+            colorDark: '#0f172a',
+            colorLight: '#ffffff',
+            correctLevel: QRCode.CorrectLevel.M
+          });
+          return;
+        }
+      } catch (e) {}
+      const img = document.createElement('img');
+      img.src = 'https://api.qrserver.com/v1/create-qr-code/?size=220x220&data=' + encodeURIComponent(targetUrl);
+      img.alt = 'QR Code';
+      img.width = 220;
+      img.height = 220;
+      box.appendChild(img);
     }
 
     function openQrModal() {
@@ -1097,59 +1108,63 @@
       const statusText = document.getElementById('syncStatusText');
       statusText.textContent = 'กำลังเชื่อมต่อช่องสัญญาณออนไลน์...';
 
-      // 1) Real-time Server-Sent Events (instant push)
-      try {
-        remoteEventSource = new EventSource(`https://ntfy.sh/${topic}/sse`);
-        remoteEventSource.onopen = () => {
-          statusText.textContent = `ซิงค์ออนไลน์พร้อมรับดวงไฟ (ห้อง: ${state.roomId})`;
-        };
-        remoteEventSource.onmessage = (e) => {
-          if (!e.data) return;
-          try {
-            const outer = JSON.parse(e.data);
-            if (outer.event === 'message' && outer.message) {
-              const inner = JSON.parse(outer.message);
-              const evId = inner.id || outer.id;
-              if (evId && !seenEventIds.has(evId)) {
-                seenEventIds.add(evId);
-                handleIncomingFire(inner.sender || 'ผู้ร่วมงาน');
-              }
-            }
-          } catch (err) {}
-        };
-        remoteEventSource.onerror = () => {
-          statusText.textContent = `ซิงค์ออนไลน์ (โหมดสำรอง - ห้อง: ${state.roomId})`;
-        };
-      } catch (e) {}
+      // Initial baseline load (ignore old cached messages before stage opened)
+      let lastMsgId = null;
+      let baselineReady = false;
 
-      // 2) Fallback polling every 2s in case SSE is interrupted on school Wi-Fi
-      let sinceCursor = 'all';
-      // Initialize cursor to current timestamp so old cached events don't replay on reload
-      const bootTs = Math.floor(Date.now() / 1000);
-      sinceCursor = String(bootTs);
-
-      remotePollTimer = setInterval(async () => {
+      async function pollOnce() {
         try {
-          const res = await fetch(`https://ntfy.sh/${topic}/json?poll=1&since=${sinceCursor}`);
-          if (!res.ok) return;
+          const sinceParam = lastMsgId ? encodeURIComponent(lastMsgId) : '10m';
+          const res = await fetch(`https://ntfy.sh/${topic}/json?poll=1&since=${sinceParam}`, {
+            cache: 'no-store'
+          });
+          if (!res.ok) {
+            statusText.textContent = 'เชื่อมต่อช่องสัญญาณไม่สำเร็จ (ลองตรวจสอบอินเทอร์เน็ต)';
+            return;
+          }
           const text = await res.text();
-          if (text.trim()) {
-            text.trim().split('
-').forEach((line) => {
+          const lines = text.trim() ? text.trim().split(/\r?\n/) : [];
+          if (!baselineReady) {
+            lines.forEach((line) => {
               try {
-                const obj = JSON.parse(line);
-                if (obj.time && obj.time >= Number(sinceCursor)) {
-                  sinceCursor = String(obj.time);
+                const outer = JSON.parse(line);
+                if (outer.id) lastMsgId = outer.id;
+                if (outer.event === 'message' && outer.message) {
+                  const inner = JSON.parse(outer.message);
+                  const evId = inner.id || outer.id;
+                  if (evId) seenEventIds.add(evId);
                 }
               } catch (e) {}
-              processRemoteLine(line);
             });
-          }
-          if (!remoteEventSource || remoteEventSource.readyState !== 1) {
+            baselineReady = true;
             statusText.textContent = `ซิงค์ออนไลน์พร้อมรับดวงไฟ (ห้อง: ${state.roomId})`;
+            return;
           }
-        } catch (e) {}
-      }, 2000);
+
+          lines.forEach((line) => {
+            try {
+              const outer = JSON.parse(line);
+              if (outer.id) lastMsgId = outer.id;
+            } catch (e) {}
+            processRemoteLine(line);
+          });
+          statusText.textContent = `ซิงค์ออนไลน์พร้อมรับดวงไฟ (ห้อง: ${state.roomId})`;
+        } catch (e) {
+          statusText.textContent = 'กำลังเชื่อมต่อช่องสัญญาณใหม่...';
+        }
+      }
+
+      pollOnce();
+      remotePollTimer = setInterval(pollOnce, 1500);
+
+      // Also attach real-time SSE stream for sub-second response when supported
+      try {
+        remoteEventSource = new EventSource(`https://ntfy.sh/${topic}/sse?since=all`);
+        remoteEventSource.onmessage = (e) => {
+          if (!e.data || !baselineReady) return;
+          processRemoteLine(e.data);
+        };
+      } catch (e) {}
     }
 
     const canvas = document.getElementById('torchCanvas');
