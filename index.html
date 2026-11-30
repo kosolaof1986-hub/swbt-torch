@@ -335,9 +335,9 @@
       </div>
 
       <div>
-        <label class="block text-xs text-slate-300 mb-1">Firebase Realtime Database URL (ถ้ามี - สำหรับซิงค์ข้ามมือถือจริง)</label>
-        <input id="inputFirebaseUrl" type="url" value="https://swbt-torch-default-rtdb.asia-southeast1.firebasedatabase.app" placeholder="https://your-project-default-rtdb.asia-southeast1.firebasedatabase.app" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white" />
-        <p class="text-[11px] text-slate-400 mt-1">หากเว้นว่าง ระบบจะใช้การซิงค์ภายในเบราว์เซอร์เดียวกัน (BroadcastChannel)</p>
+        <label class="block text-xs text-slate-300 mb-1">รหัสห้องซิงค์ข้ามเครื่อง (Sync Channel ID - ใช้งานได้ทันทีไม่ต้องสมัครสมาชิก)</label>
+        <input id="inputRoomId" type="text" value="swbt-torch-2569-live" placeholder="swbt-torch-2569-live" class="w-full px-3 py-2 rounded-xl bg-slate-900 border border-slate-700 text-xs text-white" />
+        <p class="text-[11px] text-slate-400 mt-1">ระบบส่งสัญญาณผ่าน ntfy.sh อัตโนมัติ และแนบรหัสห้องไปกับ QR Code ทันที</p>
       </div>
 
       <div class="flex justify-end gap-2 pt-2">
@@ -350,6 +350,7 @@
     const urlParams = new URLSearchParams(window.location.search);
     const isMobileParam = urlParams.get('mode') === 'mobile';
 
+    const roomParam = urlParams.get('room');
     let state = {
       count: 0,
       target: 50,
@@ -359,7 +360,7 @@
       title: 'พิธีเปิดงานกีฬาสี ปีการศึกษา 2569',
       subtitle: 'Theme: SDGs 17 Goals',
       publicUrl: '',
-      firebaseUrl: 'https://swbt-torch-default-rtdb.asia-southeast1.firebasedatabase.app'
+      roomId: roomParam || 'swbt-torch-2569-live'
     };
 
     let soundEnabled = true;
@@ -758,8 +759,7 @@
       const saved = JSON.parse(localStorage.getItem('swb_torch_cfg') || '{}');
       if (saved.target) state.target = saved.target;
       if (saved.publicUrl) state.publicUrl = saved.publicUrl;
-      if (saved.firebaseUrl) state.firebaseUrl = saved.firebaseUrl;
-      else if (!state.firebaseUrl) state.firebaseUrl = 'https://swbt-torch-default-rtdb.asia-southeast1.firebasedatabase.app';
+      if (!roomParam && saved.roomId) state.roomId = saved.roomId;
       if (saved.title && saved.title !== 'พิธีจุดคบเพลิงรวมพลังใจ') state.title = saved.title;
       if (saved.subtitle) state.subtitle = saved.subtitle;
     } catch (e) {}
@@ -815,11 +815,7 @@
         triggerRobotRun('single');
       }
 
-      if (state.firebaseUrl) {
-        fetch(`${state.firebaseUrl}/events.json`, { method: 'DELETE' }).catch(() => {});
-      }
-      seenEventKeys.clear();
-      initialEventsLoaded = true;
+
       updateStageUI();
       broadcastState();
     }
@@ -955,21 +951,30 @@
       }
     }
 
-    function sendFireToStage() {
+    async function sendFireToStage() {
       if (charge < 100) return;
       const senderName = document.getElementById('participantNameInput').value.trim() || 'ผู้ร่วมงาน (มือถือ)';
+      const sendBtn = document.getElementById('sendFireBtn');
+      const badge = document.getElementById('mobileBadge');
+
+      sendBtn.disabled = true;
+      sendBtn.textContent = '⏳ กำลังส่งดวงไฟขึ้นเวที...';
+      badge.textContent = 'กำลังส่ง...';
 
       channel.postMessage({ type: 'ADD_FIRE', sender: senderName });
-      sendFirebaseIncrement(senderName);
+      const ok = await sendRemoteFireEvent(senderName);
 
       if (!isMobileParam) {
         handleIncomingFire(senderName);
       }
 
       playFireSound();
-      document.getElementById('mobileBadge').textContent = 'ส่งดวงไฟแล้ว ✓';
+      badge.textContent = ok ? 'ส่งขึ้นเวทีสำเร็จ ✓' : 'ส่งแล้ว (ออฟไลน์)';
+      document.getElementById('mobileChargeText').textContent = ok ? 'ส่งดวงไฟขึ้นสู่คบเพลิงหลักแล้ว!' : 'ส่งคำสั่งแล้ว กดค้างเพื่อจุดใหม่';
       charge = 0;
-      updateMobileChargeUI();
+      setTimeout(() => {
+        updateMobileChargeUI();
+      }, 900);
     }
 
     window.addEventListener('devicemotion', (event) => {
@@ -985,7 +990,7 @@
     function getMobileTargetUrl() {
       let base = (state.publicUrl || window.location.href.split('?')[0]).trim();
       const sep = base.includes('?') ? '&' : '?';
-      return base + sep + 'mode=mobile';
+      return base + sep + 'mode=mobile&room=' + encodeURIComponent(state.roomId);
     }
 
     function renderQrCode() {
@@ -1021,7 +1026,7 @@
       document.getElementById('inputTitle').value = state.title;
       document.getElementById('inputSubtitle').value = state.subtitle;
       document.getElementById('inputTarget').value = state.target;
-      document.getElementById('inputFirebaseUrl').value = state.firebaseUrl || '';
+      document.getElementById('inputRoomId').value = state.roomId || 'swbt-torch-2569-live';
       document.getElementById('settingsModal').classList.remove('hidden');
     }
     function closeSettingsModal() {
@@ -1031,72 +1036,120 @@
       state.title = document.getElementById('inputTitle').value.trim() || state.title;
       state.subtitle = document.getElementById('inputSubtitle').value.trim() || state.subtitle;
       state.target = Math.max(1, parseInt(document.getElementById('inputTarget').value, 10) || 50);
-      state.firebaseUrl = document.getElementById('inputFirebaseUrl').value.trim().replace(/\/$/, '');
+      const rawRoom = document.getElementById('inputRoomId').value.trim().replace(/[^a-zA-Z0-9_-]/g, '');
+      state.roomId = rawRoom || 'swbt-torch-2569-live';
       localStorage.setItem('swb_torch_cfg', JSON.stringify(state));
       updateStageUI();
       closeSettingsModal();
-      startFirebasePolling();
+      startRemoteSync();
     }
 
-    let fbPollInterval = null;
     function pushFirebaseState() {
-      if (!state.firebaseUrl) return;
-      fetch(`${state.firebaseUrl}/ceremony.json`, {
-        method: 'PUT',
-        body: JSON.stringify({
-          count: state.count,
-          target: state.target,
-          torchLit: state.torchLit,
-          ignited: state.ignited,
-          lastSender: state.lastSender,
-          updatedAt: Date.now()
-        })
-      }).catch(() => {});
+      // No-op in zero-config relay mode
     }
 
-    function sendFirebaseIncrement(sender) {
-      if (!state.firebaseUrl) return;
-      fetch(`${state.firebaseUrl}/events.json`, {
-        method: 'POST',
-        body: JSON.stringify({ sender, ts: Date.now() })
-      }).catch(() => {});
+    async function sendRemoteFireEvent(sender) {
+      const topic = encodeURIComponent(state.roomId || 'swbt-torch-2569-live');
+      const payload = JSON.stringify({
+        id: Date.now() + '-' + Math.random().toString(36).slice(2, 8),
+        sender: sender,
+        ts: Date.now()
+      });
+      try {
+        const res = await fetch(`https://ntfy.sh/${topic}`, {
+          method: 'POST',
+          headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+          body: payload
+        });
+        return res.ok;
+      } catch (e) {
+        return false;
+      }
     }
 
-    let seenEventKeys = new Set();
-    let initialEventsLoaded = false;
-    function startFirebasePolling() {
-      clearInterval(fbPollInterval);
-      seenEventKeys.clear();
-      initialEventsLoaded = false;
-      if (!state.firebaseUrl || isMobileParam) return;
-      document.getElementById('syncStatusText').textContent = 'ซิงค์ออนไลน์ผ่าน Firebase';
-      fbPollInterval = setInterval(async () => {
+    let remoteEventSource = null;
+    let remotePollTimer = null;
+    let seenEventIds = new Set();
+
+    function processRemoteLine(line) {
+      if (!line || !line.trim()) return;
+      try {
+        const outer = JSON.parse(line);
+        if (outer.event !== 'message' || !outer.message) return;
+        const inner = JSON.parse(outer.message);
+        const evId = inner.id || outer.id;
+        if (!evId || seenEventIds.has(evId)) return;
+        seenEventIds.add(evId);
+        handleIncomingFire(inner.sender || 'ผู้ร่วมงาน');
+      } catch (e) {}
+    }
+
+    function startRemoteSync() {
+      if (remoteEventSource) {
+        remoteEventSource.close();
+        remoteEventSource = null;
+      }
+      clearInterval(remotePollTimer);
+      seenEventIds.clear();
+      if (isMobileParam) return;
+
+      const topic = encodeURIComponent(state.roomId || 'swbt-torch-2569-live');
+      const statusText = document.getElementById('syncStatusText');
+      statusText.textContent = 'กำลังเชื่อมต่อช่องสัญญาณออนไลน์...';
+
+      // 1) Real-time Server-Sent Events (instant push)
+      try {
+        remoteEventSource = new EventSource(`https://ntfy.sh/${topic}/sse`);
+        remoteEventSource.onopen = () => {
+          statusText.textContent = `ซิงค์ออนไลน์พร้อมรับดวงไฟ (ห้อง: ${state.roomId})`;
+        };
+        remoteEventSource.onmessage = (e) => {
+          if (!e.data) return;
+          try {
+            const outer = JSON.parse(e.data);
+            if (outer.event === 'message' && outer.message) {
+              const inner = JSON.parse(outer.message);
+              const evId = inner.id || outer.id;
+              if (evId && !seenEventIds.has(evId)) {
+                seenEventIds.add(evId);
+                handleIncomingFire(inner.sender || 'ผู้ร่วมงาน');
+              }
+            }
+          } catch (err) {}
+        };
+        remoteEventSource.onerror = () => {
+          statusText.textContent = `ซิงค์ออนไลน์ (โหมดสำรอง - ห้อง: ${state.roomId})`;
+        };
+      } catch (e) {}
+
+      // 2) Fallback polling every 2s in case SSE is interrupted on school Wi-Fi
+      let sinceCursor = 'all';
+      // Initialize cursor to current timestamp so old cached events don't replay on reload
+      const bootTs = Math.floor(Date.now() / 1000);
+      sinceCursor = String(bootTs);
+
+      remotePollTimer = setInterval(async () => {
         try {
-          const res = await fetch(`${state.firebaseUrl}/events.json`);
-          if (!res.ok) {
-            document.getElementById('syncStatusText').textContent = 'เชื่อมต่อ Firebase ไม่สำเร็จ (ตรวจ URL/Rules)';
-            return;
+          const res = await fetch(`https://ntfy.sh/${topic}/json?poll=1&since=${sinceCursor}`);
+          if (!res.ok) return;
+          const text = await res.text();
+          if (text.trim()) {
+            text.trim().split('
+').forEach((line) => {
+              try {
+                const obj = JSON.parse(line);
+                if (obj.time && obj.time >= Number(sinceCursor)) {
+                  sinceCursor = String(obj.time);
+                }
+              } catch (e) {}
+              processRemoteLine(line);
+            });
           }
-          const data = await res.json();
-          document.getElementById('syncStatusText').textContent = 'ซิงค์ออนไลน์ผ่าน Firebase (พร้อมรับดวงไฟ)';
-          if (!initialEventsLoaded) {
-            if (data) {
-              Object.keys(data).forEach((k) => seenEventKeys.add(k));
-            }
-            initialEventsLoaded = true;
-            return;
+          if (!remoteEventSource || remoteEventSource.readyState !== 1) {
+            statusText.textContent = `ซิงค์ออนไลน์พร้อมรับดวงไฟ (ห้อง: ${state.roomId})`;
           }
-          if (!data) return;
-          Object.entries(data).forEach(([key, val]) => {
-            if (!seenEventKeys.has(key)) {
-              seenEventKeys.add(key);
-              handleIncomingFire((val && val.sender) || 'ผู้ร่วมงาน');
-            }
-          });
-        } catch (e) {
-          document.getElementById('syncStatusText').textContent = 'ไม่สามารถเชื่อมต่อ Firebase ได้';
-        }
-      }, 1500);
+        } catch (e) {}
+      }, 2000);
     }
 
     const canvas = document.getElementById('torchCanvas');
@@ -1907,7 +1960,7 @@
     initViewMode();
     resizeCanvas();
     animateCanvas();
-    startFirebasePolling();
+    startRemoteSync();
   </script>
 </body>
 </html>
